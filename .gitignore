@@ -1,0 +1,7 @@
+data/pharmacy.db
+data/demo_cases.json
+__pycache__/
+.pytest_cache/
+.env
+venv/
+.venv/
