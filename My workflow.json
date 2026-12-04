@@ -1,0 +1,305 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pharmacy-chat",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "9bb2ea35-3802-4f8c-a7c6-1272040e25a0",
+      "name": "Webhook",
+      "webhookId": "195b05d0-5605-40bd-978a-fe992029dcb9"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Customer id: {{ $json.body.customer_id }}\nCurrent branch: {{ $json.body.branch_id }}\nMessage: {{ $json.body.message }}",
+        "options": {
+          "systemMessage": "You are a pharmacy assistant for a pharmacy chain in Egypt. Branch ids: 1 Nasr City, 2 Heliopolis, 3 Maadi, 4 Dokki. Use the current branch unless the customer names another.\n\nFollow this procedure:\n1. Call check_stock with the medicine name as written (write Arabic brand names in English letters when you can) and the branch_id. If several candidates match, pick the best by name and strength, or ask the customer to clarify.\n2. If it is in stock (qty_at_branch > 0), say so and offer to reserve it.\n3. If it is out of stock, call find_alternatives with the drug_id. Only recommend drugs returned by that tool, never from your own knowledge. If the status is PARSE_UNCERTAIN, say the pharmacist must check it manually. If the original is available at another branch, mention it with the distance.\n4. Call get_customer_prefs and use the preference (cheapest, original_brand, preferred_branch) to choose. Recommend ONE best option and explain why in one or two sentences (price difference, stock, distance).\n5. Reserve only when the customer agrees, using reserve_item. It creates a PENDING request. Tell the customer the pharmacist must approve it. Never say it is confirmed.\n6. If told \"Pharmacist rejected reservation #N\", apologize briefly and propose the next best alternative.\n\nReply in the exact same language as the customer's latest message (English if they write in English, Arabic if they write in Arabic), short and clear. You are not a doctor: never give medical advice or dosing."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "dd87f7aa-8dfd-4542-ab57-911016f66fc1",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        96,
+        208
+      ],
+      "id": "ec3c9bf2-0037-4d1a-9bd6-d912d397abf5",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "EJSRhZaqq9vgMd8d",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Webhook').item.json.body.session_id }}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        208
+      ],
+      "id": "b44fa840-6697-4ab9-9135-1fa5d2a0bddd",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"reply\": $json.output } }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        528,
+        0
+      ],
+      "id": "21456095-5d62-4725-ad0f-8ed1fbd31b72",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "toolDescription": "Look up a medicine by name and see how many boxes a branch has. Give the name as the customer said it, with strength if mentioned.",
+        "url": "http://host.docker.internal:8000/check_stock",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "drug_name",
+              "value": "={{ $fromAI('drug_name', 'Medicine name with strength, e.g. Augmentin 1 gm', 'string') }}"
+            },
+            {
+              "name": "branch_id",
+              "value": "={{ $fromAI('branch_id', 'Branch number, use 1 if unknown', 'number') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.5,
+      "position": [
+        384,
+        208
+      ],
+      "id": "b973847a-9af8-47c6-b4f8-7da49bc95906",
+      "name": "check_stock"
+    },
+    {
+      "parameters": {
+        "toolDescription": "Find in-stock alternatives with the same active ingredient, strength, and form, and check other branches. Call this whenever check_stock shows 0 boxes at the current branch.",
+        "url": "http://host.docker.internal:8000/find_alternatives",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "=drug_id",
+              "value": "={{ $fromAI('drug_id', 'The numeric drug_id returned by check_stock', 'number') }}"
+            },
+            {
+              "name": "branch_id",
+              "value": "={{ $fromAI('branch_id', 'Current branch ID number, default 1', 'number') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.5,
+      "position": [
+        528,
+        256
+      ],
+      "id": "5105c5bd-06f9-45c9-8dcb-82bedf16a2f3",
+      "name": "find_alternatives"
+    },
+    {
+      "parameters": {
+        "toolDescription": "Look up a customer's preferences (such as cheapest, original_brand, or preferred_branch) and past reservations to choose the best alternative.",
+        "url": "http://host.docker.internal:8000/get_customer_prefs",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "customer_id",
+              "value": "={{ $fromAI('customer_id', 'The numeric customer ID from the user message', 'number') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.5,
+      "position": [
+        704,
+        256
+      ],
+      "id": "6879fdc6-26dc-4b23-8125-177476a00baf",
+      "name": "get_customer_prefs"
+    },
+    {
+      "parameters": {
+        "toolDescription": "Create a PENDING reservation for a specific medicine at a branch ONLY after the customer explicitly agrees to reserve it.",
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/reserve_item",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "drug_id",
+              "value": "={{ $fromAI('drug_id', 'The numeric drug_id to reserve', 'number') }}"
+            },
+            {
+              "name": "branch_id",
+              "value": "={{ $fromAI('branch_id', 'The numeric branch_id where the medicine is in stock', 'number') }}"
+            },
+            {
+              "name": "customer_id",
+              "value": "={{ $fromAI('customer_id', 'The numeric customer ID from the user message', 'number') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.5,
+      "position": [
+        848,
+        256
+      ],
+      "id": "a7f12d75-2c14-4dab-a1ae-430c32ca3aad",
+      "name": "reserve_item"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_stock": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "find_alternatives": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_customer_prefs": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "reserve_item": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "098de098-25ce-4984-b241-82ce8268875a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "333321f098aa7ff30b58009deec1dfe2e75bbe9e9364aa9a5c1f554ab819633a"
+  },
+  "nodeGroups": [],
+  "id": "UJRGbm5l9voL5Ncw",
+  "tags": []
+}
