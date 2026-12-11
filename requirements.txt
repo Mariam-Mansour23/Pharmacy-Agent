@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+rapidfuzz
+httpx
+pytest
+streamlit
+requests

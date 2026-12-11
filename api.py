@@ -1,6 +1,6 @@
 """
 api.py  
--------
+---------
 The "hands" of the agent: a small FastAPI service that n8n (and Streamlit) call.
 It reads and writes data/pharmacy.db.
 
@@ -92,19 +92,23 @@ def check_stock(drug_name: str, branch_id: int = 1):
               if len(t) >= 3 and not t.isdigit() and t not in STOP_WORDS]
 
     brands, words = load_index()
-    scored = {}                                                       # drug_id -> score
+    scored = {}                                                       # drug_id -> ranking score
+    brand_best = {}                                                   # drug_id -> brand similarity (0-100)
+    hits = {}                                                         # drug_id -> how many strengths matched
     for token in tokens:
         for word, brand_score, _ in process.extract(token, words, scorer=fuzz.ratio, limit=5):
             if brand_score < 80:                                      # not similar enough to a brand
                 continue
             for drug_id in brands[word]:
                 scored[drug_id] = max(scored.get(drug_id, 0), brand_score)
+                brand_best[drug_id] = max(brand_best.get(drug_id, 0), brand_score)
 
     if numbers and scored:                                            # rank by strength match
         with db() as conn:
             for drug_id in list(scored):
                 name = conn.execute("SELECT name_en FROM drugs WHERE id=?", (drug_id,)).fetchone()[0]
                 hit = sum(1 for n in numbers if re.search(rf"(?<![\d.]){re.escape(n)}(?![\d.])", name))
+                hits[drug_id] = hit
                 scored[drug_id] += 12 * hit
     best = sorted(scored.items(), key=lambda kv: (-kv[1], kv[0]))[:3]   # top 3 distinct drugs
 
@@ -117,10 +121,14 @@ def check_stock(drug_name: str, branch_id: int = 1):
             d = conn.execute("SELECT * FROM drugs WHERE id = ?", (drug_id,)).fetchone()
             inv = conn.execute("SELECT qty FROM inventory WHERE branch_id=? AND drug_id=?",
                                (branch_id, drug_id)).fetchone()
+            # match_pct = how sure we are that this is the medicine the customer typed:
+            # brand-name similarity, reduced when the typed strength is not found in the name.
+            factor = (0.7 + 0.3 * hits.get(drug_id, 0) / len(numbers)) if numbers else 1.0
+            match_pct = round(brand_best[drug_id] * factor)
             candidates.append({
                 "drug_id": d["id"], "name_en": d["name_en"], "name_ar": d["name_ar"],
                 "ingredient": d["scientific_name"], "strength": d["strength"], "form": d["form"],
-                "price_egp": d["price_egp"], "match_score": round(score, 1),
+                "price_egp": d["price_egp"], "match_score": round(score, 1), "match_pct": match_pct,
                 "qty_at_branch": inv["qty"] if inv else 0,            # no row = branch does not carry it
             })
     return {"branch_id": branch_id, "candidates": candidates}
